@@ -51,8 +51,8 @@
         <form id="add-item-form" class="space-y-4">
           <div class="grid grid-cols-3 gap-4">
             <div class="col-span-2">
-              <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Item Name</label>
-              <input type="text" id="item-name" required placeholder="e.g. Full Cream Milk 2L" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-rose-500 focus:border-rose-500 outline-none transition" />
+              <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Brand & Item Name</label>
+              <input type="text" id="item-name" required placeholder="e.g. Nescafé Classic Coffee 200g" class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-rose-500 focus:border-rose-500 outline-none transition" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1">Quantity</label>
@@ -149,6 +149,22 @@
     </section>
   </main>
 
+  <!-- Edit Price Modal (replaces prompt() so it works in sandboxed previews) -->
+  <div id="price-modal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl shadow-xl max-w-sm w-full p-6 border border-rose-100">
+      <h3 class="text-lg font-bold text-slate-900 mb-1">Edit Price</h3>
+      <p id="price-modal-label" class="text-xs text-slate-500 mb-4"></p>
+      <div class="flex items-center border border-slate-300 rounded-lg overflow-hidden focus-within:ring-2 focus-within:ring-rose-500 mb-4">
+        <span class="px-3 py-2 bg-rose-50 text-rose-700 font-bold text-sm">R</span>
+        <input type="number" id="price-modal-input" step="0.01" min="0" class="w-full px-3 py-2 outline-none text-sm" />
+      </div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closePriceModal()" class="px-4 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition">Cancel</button>
+        <button onclick="savePriceModal()" class="px-4 py-2 rounded-lg text-sm font-medium bg-rose-600 hover:bg-rose-700 text-white transition">Save Price</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     // Default GPS Coordinates: Krugersdorp, Gauteng, South Africa
     let userCoords = { lat: -26.0858, lng: 27.7752 };
@@ -163,24 +179,46 @@
       { id: 'woolworths', name: 'Woolworths', lat: -26.0615, lng: 27.8340 }
     ];
 
-    // South African Rand (ZAR) pricing database
+    // South African Rand (ZAR) pricing database (combined Brand & Item Name)
     const PRICE_DATABASE = {
-      'Full Cream Milk 2L': { prices: { president: 34.99, checkers: 36.99, pnp: 37.99, spar: 36.50, woolworths: 41.99 } },
-      'White Bread 700g': { prices: { president: 17.99, checkers: 18.99, pnp: 18.99, spar: 18.50, woolworths: 21.99 } },
+      'Clover Full Cream Milk 2L': { prices: { president: 34.99, checkers: 36.99, pnp: 37.99, spar: 36.50, woolworths: 41.99 } },
+      'Sasko White Bread 700g': { prices: { president: 17.99, checkers: 18.99, pnp: 18.99, spar: 18.50, woolworths: 21.99 } },
       'Large Eggs (18pk)': { prices: { president: 58.99, checkers: 62.99, pnp: 61.99, spar: 63.50, woolworths: 69.99 } },
       'Bananas (1kg)': { prices: { president: 19.99, checkers: 22.99, pnp: 21.99, spar: 18.99, woolworths: 26.99 } },
-      'White Maize Meal 2.5kg': { prices: { president: 36.99, checkers: 39.79, pnp: 39.99, spar: 38.99, woolworths: 44.99 } }
+      'Iwisa White Maize Meal 2.5kg': { prices: { president: 36.99, checkers: 39.79, pnp: 39.99, spar: 38.99, woolworths: 44.99 } },
+      'Nescafé Classic Coffee 200g': { prices: { president: 89.99, checkers: 92.99, pnp: 94.99, spar: 91.50, woolworths: 99.99 } }
+    };
+
+    // Optional brand price multipliers when a known brand appears inside the combined name
+    const BRAND_MULTIPLIERS = {
+      'nescafe': 1.12,
+      'nescafé': 1.12,
+      'neskify': 1.12,
+      'clover': 1.08,
+      'sasko': 1.02,
+      'koo': 1.06,
+      'iwisa': 1.00,
+      'woolworths': 1.15
     };
 
     // Starter Basket
     let basket = [
-      { id: 1, name: 'Full Cream Milk 2L', qty: 2 },
-      { id: 2, name: 'White Bread 700g', qty: 1 },
+      { id: 1, name: 'Clover Full Cream Milk 2L', qty: 2 },
+      { id: 2, name: 'Sasko White Bread 700g', qty: 1 },
       { id: 3, name: 'Large Eggs (18pk)', qty: 1 },
-      { id: 4, name: 'Bananas (1kg)', qty: 1 }
+      { id: 4, name: 'Nescafé Classic Coffee 200g', qty: 1 }
     ];
 
     let priceChartInstance = null;
+    let editingTarget = null;
+
+    function getBrandMultiplier(itemName) {
+      const lower = itemName.toLowerCase();
+      for (const [brand, mult] of Object.entries(BRAND_MULTIPLIERS)) {
+        if (lower.includes(brand)) return mult;
+      }
+      return 1;
+    }
 
     // Haversine formula to filter stores by radius behind the scenes
     function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -212,13 +250,14 @@
 
         if (!name) return;
 
-        // Generate realistic ZAR pricing if custom item is not in starter database
+        // Generate realistic ZAR pricing if custom item/brand is not in starter database
         if (!PRICE_DATABASE[name]) {
           const basePrice = Math.floor(Math.random() * 45) + 15;
+          const mult = getBrandMultiplier(name);
           const pricesObj = {};
           STORES.forEach(s => {
             const variance = (Math.random() * 8) - 3;
-            pricesObj[s.id] = parseFloat(Math.max(5, basePrice + variance).toFixed(2));
+            pricesObj[s.id] = parseFloat(Math.max(5, (basePrice + variance) * mult).toFixed(2));
           });
           PRICE_DATABASE[name] = { prices: pricesObj };
         }
@@ -305,16 +344,16 @@
           if (uniqueStores.length >= 2) {
             STORES = uniqueStores;
             // Assign prices for each discovered store
-            Object.keys(PRICE_DATABASE).forEach(itemName => {
-              const existingPrices = Object.values(PRICE_DATABASE[itemName].prices);
+            Object.keys(PRICE_DATABASE).forEach(itemKey => {
+              const existingPrices = Object.values(PRICE_DATABASE[itemKey].prices);
               const avgPrice = existingPrices.reduce((a, b) => a + b, 0) / existingPrices.length;
               STORES.forEach(s => {
-                if (PRICE_DATABASE[itemName].prices[s.id] === undefined) {
+                if (PRICE_DATABASE[itemKey].prices[s.id] === undefined) {
                   const factor = s.name.toLowerCase().includes('woolworths') ? 1.15 :
                                  s.name.toLowerCase().includes('checkers') ? 0.96 :
                                  s.name.toLowerCase().includes('shoprite') ? 0.92 :
                                  (0.94 + Math.random() * 0.14);
-                  PRICE_DATABASE[itemName].prices[s.id] = parseFloat((avgPrice * factor).toFixed(2));
+                  PRICE_DATABASE[itemKey].prices[s.id] = parseFloat((avgPrice * factor).toFixed(2));
                 }
               });
             });
@@ -334,18 +373,35 @@
       updateCalculations();
     }
 
-    // Allow user to edit any item's price at a specific store
-    function editPrice(itemName, storeId, storeName) {
-      const product = PRICE_DATABASE[itemName];
-      const currentPrice = product && product.prices[storeName] !== undefined
-        ? product.prices[storeName]
-        : (product ? product.prices[storeId] : 25.00);
+    // Open modal to edit any item's price at a specific store
+    function editPrice(itemKey, storeId, storeName) {
+      const product = PRICE_DATABASE[itemKey];
+      const currentPrice = product && product.prices[storeId] !== undefined ? product.prices[storeId] : 25.00;
+      editingTarget = { itemKey, storeId };
 
-      const newVal = prompt(`Enter new price (in Rands) for "${itemName}" at ${storeName}:`, currentPrice.toFixed(2));
-      if (newVal !== null && !isNaN(parseFloat(newVal)) && parseFloat(newVal) >= 0) {
-        PRICE_DATABASE[itemName].prices[storeId] = parseFloat(parseFloat(newVal).toFixed(2));
+      document.getElementById('price-modal-label').textContent = `${itemKey} at ${storeName}`;
+      document.getElementById('price-modal-input').value = currentPrice.toFixed(2);
+      const modal = document.getElementById('price-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      document.getElementById('price-modal-input').focus();
+    }
+
+    function closePriceModal() {
+      const modal = document.getElementById('price-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      editingTarget = null;
+    }
+
+    function savePriceModal() {
+      if (!editingTarget) return;
+      const val = parseFloat(document.getElementById('price-modal-input').value);
+      if (!isNaN(val) && val >= 0) {
+        PRICE_DATABASE[editingTarget.itemKey].prices[editingTarget.storeId] = parseFloat(val.toFixed(2));
         updateCalculations();
       }
+      closePriceModal();
     }
 
     // Render User Basket UI
@@ -505,11 +561,12 @@
           if (price < minPrice) minPrice = price;
         });
 
+        const safeKey = item.name.replace(/'/g, "\\'");
         const storeCells = nearbyStores.map(s => {
           const unitPrice = product && product.prices[s.id] !== undefined ? product.prices[s.id] : 25.00;
           const isLowest = Math.abs(unitPrice - minPrice) < 0.001;
           return `
-            <td onclick="editPrice('${item.name.replace(/'/g, "\\'")}', '${s.id}', '${s.name.replace(/'/g, "\\'")}')" 
+            <td onclick="editPrice('${safeKey}', '${s.id}', '${s.name.replace(/'/g, "\\'")}')" 
                 title="Click to edit price"
                 class="py-3 px-4 text-right font-medium cursor-pointer hover:underline ${isLowest ? 'text-rose-600 font-bold bg-rose-50/70' : 'text-slate-600'}">
               R${unitPrice.toFixed(2)}
